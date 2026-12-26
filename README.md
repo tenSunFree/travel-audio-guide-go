@@ -13,6 +13,8 @@
 [![Secrets](https://img.shields.io/badge/Secrets-Secret_Manager-4285F4?logo=googlecloud&logoColor=white)](#deployment-google-cloud)
 [![OpenAPI](https://img.shields.io/badge/API-OpenAPI_3.0-6BA539?logo=openapiinitiative&logoColor=white)](./docs/openapi.yaml)
 [![Architecture](https://img.shields.io/badge/Architecture-Feature--First-4CAF50)](#tech-stack)
+[![CI](https://github.com/tenSunFree/travel-audio-guide-go/actions/workflows/ci.yml/badge.svg)](https://github.com/tenSunFree/travel-audio-guide-go/actions/workflows/ci.yml)
+[![Deploy](https://github.com/tenSunFree/travel-audio-guide-go/actions/workflows/deploy.yml/badge.svg)](https://github.com/tenSunFree/travel-audio-guide-go/actions/workflows/deploy.yml)
 
 ---
 
@@ -737,6 +739,10 @@ usage rights of any third-party assets before distribution.
 
 ```
 travel-audio-guide-go
+├─ .github
+│  └─ workflows
+│     ├─ ci.yml
+│     └─ deploy.yml
 ├─ cmd
 │  └─ server
 │     └─ main.go
