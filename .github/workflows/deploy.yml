@@ -73,6 +73,13 @@ jobs:
             --region="${REGION}" \
             --quiet
 
+      - name: Route traffic to the latest revision
+        run: |
+          gcloud run services update-traffic "${SERVICE}" \
+            --region="${REGION}" \
+            --to-latest \
+            --quiet
+
       - name: Smoke test
         run: |
           SERVICE_URL="$(gcloud run services describe "${SERVICE}" \
