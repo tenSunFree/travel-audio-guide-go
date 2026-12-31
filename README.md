@@ -76,6 +76,8 @@ news, activities, event calendar, audio guides, themed tours, and category looku
 - Deployed on Google Cloud Run with Cloud SQL and Secret Manager (see
   [Deployment (Google Cloud)](#deployment-google-cloud))
 - Unit tests for configuration loading and HTTP routing (see [Testing](#testing))
+- CI on every pull request and automatic deployment on every push to `main` (see
+  [CI/CD](#cicd))
 
 ---
 
@@ -105,6 +107,9 @@ news, activities, event calendar, audio guides, themed tours, and category looku
   Stateless container deployment. The runtime service account is separate from any deploy identity;
   `DATABASE_URL` comes from Secret Manager (pinned to a secret version), and Cloud SQL is reached
   over the Cloud SQL Unix socket.
+- **GitHub Actions + Workload Identity Federation**
+  CI on pull requests and keyless deployment to Cloud Run. GitHub exchanges a short-lived OIDC token
+  for Google Cloud credentials, so no service account key is stored anywhere.
 - **Go `testing` + `httptest`**
   Standard-library tests, no extra framework. Router tests run the real `NewRouter` against
   `httptest.NewRecorder`.
@@ -658,7 +663,8 @@ The API runs on Google Cloud in the `asia-east1` region:
 | Artifact Registry | Stores images, tagged with the Git commit SHA (`api:<git-sha>`)                           |
 | Cloud SQL         | PostgreSQL 16, reached through the Cloud SQL Unix socket; deletion protection, automated backups and point-in-time recovery enabled |
 | Secret Manager    | Holds `DATABASE_URL`, pinned to a secret version (not `latest`)                           |
-| Service accounts  | A dedicated runtime service account with only Secret Accessor and Cloud SQL Client roles  |
+| Runtime service account | `travel-api-runtime`: the identity the API runs as, with only the Secret Accessor and Cloud SQL Client roles |
+| Deploy service account  | `github-deployer-go`: used only by GitHub Actions; can update this service but cannot delete it |
 
 `SUPABASE_JWKS_URL` is a plain environment variable. Production uses JWKS-only verification, so no
 JWT secret is stored on the service.
@@ -666,7 +672,36 @@ JWT secret is stored on the service.
 Health endpoints are `/health` and `/ready` rather than `/healthz` and `/readyz`, because Cloud Run
 reserves some URL paths ending in `z` (see Cloud Run "Known issues → Reserved URL paths").
 
-Set the variables once (replace the values for your project):
+### CI/CD
+
+| Workflow | Trigger | What it does |
+|----------|---------|--------------|
+| [`ci.yml`](./.github/workflows/ci.yml) | Pull request to `main` | gofmt check, `go vet`, `go test`, `go build`, Docker build (no push). Never touches Google Cloud |
+| [`deploy.yml`](./.github/workflows/deploy.yml) | Push to `main`, or run manually | Vet, test and build, push `api:<git-sha>`, deploy to Cloud Run, route traffic to the latest revision, smoke test `/health` and `/ready` |
+
+Merging a pull request into `main` deploys it to production.
+
+Authentication uses Workload Identity Federation. The provider only accepts tokens from this
+repository (matched by numeric repository ID) on the `main` branch. The workflow reads two GitHub
+repository variables, neither of which is secret:
+
+| Variable | Description |
+|----------|-------------|
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | Email of the deploy service account |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full resource name of the Workload Identity provider |
+
+To redeploy the current `main` without a new commit:
+
+```bash
+gh workflow run deploy.yml --ref main
+```
+
+There is no automatic rollback. If the smoke test fails, the new revision is already serving
+traffic, so follow [Rollback](#rollback).
+
+### Manual deployment
+
+Normally not needed. Set the variables once (replace the values for your project):
 
 ```bash
 PROJECT_ID="your-gcp-project-id"
@@ -674,7 +709,7 @@ REGION="asia-east1"
 SERVICE="travel-audio-guide-api"
 ```
 
-Manual deploy of a new image:
+Build, push and deploy a new image:
 
 ```bash
 # One-time: let Docker authenticate to Artifact Registry
@@ -699,7 +734,10 @@ curl -i "$SERVICE_URL/ready"     # 200 when Cloud SQL is reachable, 503 otherwis
 curl -i "$SERVICE_URL/api/v1/me" # 401 without a token
 ```
 
-Rollback by sending traffic back to a previous revision:
+### Rollback
+
+Send traffic back to a previous revision, using the variables from
+[Manual deployment](#manual-deployment):
 
 ```bash
 gcloud run revisions list --service="$SERVICE" --region="$REGION"
@@ -707,6 +745,16 @@ gcloud run revisions list --service="$SERVICE" --region="$REGION"
 PREVIOUS_REVISION="revision-name-from-the-list-above"
 gcloud run services update-traffic "$SERVICE" --region="$REGION" \
   --to-revisions="${PREVIOUS_REVISION}=100"
+```
+
+The next run of `deploy.yml` moves traffic back to the latest revision, so revert or fix the problem
+on `main` before merging anything else.
+
+After a rollback, a manual `gcloud run deploy` creates a revision that receives no traffic until you
+run:
+
+```bash
+gcloud run services update-traffic "$SERVICE" --region="$REGION" --to-latest
 ```
 
 ---
